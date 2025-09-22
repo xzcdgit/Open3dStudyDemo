@@ -54,7 +54,7 @@ def mul_plane(pcd, max_planes: int = 10, min_points: int = 500):
             continue
 
         # 打印当前平面的信息
-        print(f"第{i+1}个平面模型: {plane_model}, 点数: {len(plane.points)}")
+        # print(f"第{i+1}个平面模型: {plane_model}, 点数: {len(plane.points)}")
 
         # 估计法向量（用于判断方向）
         plane.estimate_normals()
@@ -259,111 +259,109 @@ def find_line_endpoints_on_planes(line_direction, line_point, plane1_points, pla
 
     return start_point, end_point
 
+if __name__ == "__main__":
 
-# 读取STL并采样
-mesh = o3d.io.read_triangle_mesh("a.STL")
-pcd = mesh.sample_points_uniformly(number_of_points=100000)
-print(f"采样后点云点数: {len(pcd.points)}")
+    # 读取STL并采样
+    mesh = o3d.io.read_triangle_mesh("a.STL")
+    pcd = mesh.sample_points_uniformly(number_of_points=100000)
 
-# 去噪
-cl, ind = pcd.remove_statistical_outlier(nb_neighbors=20, std_ratio=2.0)
-pcd_clean = pcd.select_by_index(ind)
-print(f"去噪后点云点数: {len(pcd_clean.points)}")
+    # 去噪
+    cl, ind = pcd.remove_statistical_outlier(nb_neighbors=20, std_ratio=2.0)
+    pcd_clean = pcd.select_by_index(ind)
+    print(f"采样后点云点数: {len(pcd.points)}, 去噪后点云点数: {len(pcd_clean.points)}")
 
-# 下采样
-voxel_size = 0.005
-down_pcd = pcd_clean.voxel_down_sample(voxel_size)
+    # 下采样
+    voxel_size = 0.005
+    down_pcd = pcd_clean.voxel_down_sample(voxel_size)
 
-# 创建坐标系
-coordinate_frame = o3d.geometry.TriangleMesh.create_coordinate_frame(
-    size=100, origin=[0, 0, 0])
+    # 创建坐标系
+    coordinate_frame = o3d.geometry.TriangleMesh.create_coordinate_frame(
+        size=100, origin=[0, 0, 0])
 
-o3d.visualization.draw_geometries(
-    [coordinate_frame, down_pcd], window_name="下采样后点云", width=800, height=600)
+    clouds = segment_point_cloud_by_y(down_pcd)
 
-clouds = segment_point_cloud_by_y(down_pcd)
-
-o3d.visualization.draw_geometries(
-    [coordinate_frame,*clouds], window_name="点云y向分割", width=800, height=600)
-
-line_start2end_points = []
-line_sets = []
-for cloud in clouds:
-    plane_clouds, plane_models, rest_cloud = mul_plane(
-        cloud, max_planes=10, min_points=10000)
-    
-    # 如果提取到至少两个平面，计算它们的交线
-    if len(plane_clouds) >= 2 and len(plane_models) >= 2:
-        # 获取前两个平面的点云和模型参数
-        plane1_points = np.asarray(plane_clouds[0].points)
-        plane2_points = np.asarray(plane_clouds[1].points)
-        plane1_model = plane_models[0]
-        plane2_model = plane_models[1]
+    line_start2end_points = []
+    line_sets = []
+    for index, cloud in enumerate(clouds):
+        plane_clouds, plane_models, rest_cloud = mul_plane(
+            cloud, max_planes=10, min_points=10000)
         
-        # 计算两个平面的精确交线
-        line_direction, line_point = compute_plane_intersection_line(
-            plane1_model, plane2_model)
-        
-        if line_direction is not None and line_point is not None:
-            print(f"交线方向: {line_direction}")
-            print(f"交线上的点: {line_point}")
+        # 如果提取到至少两个平面，计算它们的交线
+        if len(plane_clouds) >= 2 and len(plane_models) >= 2:
+            # 获取前两个平面的点云和模型参数
+            plane1_points = np.asarray(plane_clouds[0].points)
+            plane2_points = np.asarray(plane_clouds[1].points)
+            plane1_model = plane_models[0]
+            plane2_model = plane_models[1]
             
-            # 找到交线与两个平面点云的交点作为端点
-            start_point, end_point = find_line_endpoints_on_planes(
-                line_direction, line_point, plane1_points, plane2_points)
+            # 计算两个平面的精确交线
+            line_direction, line_point = compute_plane_intersection_line(
+                plane1_model, plane2_model)
             
-            print(f"交线起点: {start_point}")
-            print(f"交线终点: {end_point}")
-            
-            # 计算交线长度
-            line_length = np.linalg.norm(end_point - start_point)
-            print(f"交线长度: {line_length}")
-            
-            line_start2end_points.append(start_point)
-            line_start2end_points.append(end_point)
+            if line_direction is not None and line_point is not None:
+                
+                # 找到交线与两个平面点云的交点作为端点
+                start_point, end_point = find_line_endpoints_on_planes(
+                    line_direction, line_point, plane1_points, plane2_points)
+                line_start2end_points.append(start_point)
+                line_start2end_points.append(end_point)
+                print(f"第{index}个平面, 交线方向: {line_direction}, 交线上的点: {line_point}, 交线起点: {start_point}, 交线终点: {end_point}, 交线长度: {np.linalg.norm(end_point - start_point)}")
 
-# 处理所有收集到的点
-if line_start2end_points:
-    # 转换为numpy数组
-    all_points = np.array(line_start2end_points)
-    
-    # 按Y轴坐标排序
-    sorted_indices = np.argsort(all_points[:, 1])
-    sorted_points = all_points[sorted_indices]
-    
-    # 去除过近的点
-    filtered_points = remove_close_points(sorted_points, min_distance=1)
-    
-    # 创建线段
-    lines = []
-    for i in range(len(filtered_points) - 1):
-        lines.append([i, i+1])
-    
-    # 创建LineSet
-    line_set = o3d.geometry.LineSet(
-        points=o3d.utility.Vector3dVector(filtered_points),
-        lines=o3d.utility.Vector2iVector(lines)
-    )
-    line_set.paint_uniform_color([1, 0, 0])  # 红色
-    
-    # 创建端点标记（使用球体而不是点云）
-    sphere_radius = 1  # 球体半径，可根据需要调整
-    spheres = []
-    for point in filtered_points:
-        sphere = o3d.geometry.TriangleMesh.create_sphere(radius=sphere_radius)
-        sphere.translate(point)
-        sphere.paint_uniform_color([0, 1, 0])  # 绿色
-        spheres.append(sphere)
-    
-    # 可视化所有平面、交线和端点标记
-    geometries = [coordinate_frame]
-    geometries.extend(clouds)
-    geometries.append(line_set)
-    geometries.extend(spheres)  # 添加球体而不是点云
-    
-    o3d.visualization.draw_geometries(
-        geometries,
-        window_name="所有平面、交线和端点标记",
-        width=800,
-        height=600
-    )
+    # 处理所有收集到的点
+    if line_start2end_points:
+        # 转换为numpy数组
+        all_points = np.array(line_start2end_points)
+        
+        # 按Y轴坐标排序
+        sorted_indices = np.argsort(all_points[:, 1])
+        sorted_points = all_points[sorted_indices]
+        
+        # 去除过近的点
+        filtered_points = remove_close_points(sorted_points, min_distance=1)
+        
+        # 创建线段
+        lines = []
+        for i in range(len(filtered_points) - 1):
+            lines.append([i, i+1])
+        
+        # 创建LineSet
+        line_set = o3d.geometry.LineSet(
+            points=o3d.utility.Vector3dVector(filtered_points),
+            lines=o3d.utility.Vector2iVector(lines)
+        )
+        line_set.paint_uniform_color([1, 0, 0])  # 红色
+
+        # 计算所有线段的总长度
+        total_length = 0.0
+        for line in lines:
+            start_idx, end_idx = line
+            start_point = filtered_points[start_idx]
+            end_point = filtered_points[end_idx]
+            # 计算两点间的欧几里得距离并累加到总长度
+            segment_length = np.linalg.norm(end_point - start_point)
+            total_length += segment_length
+        
+        print(f"LineSet所有线段的总长度: {total_length}")
+
+        
+        # 创建端点标记（使用球体而不是点云）
+        sphere_radius = 1  # 球体半径，可根据需要调整
+        spheres = []
+        for point in filtered_points:
+            sphere = o3d.geometry.TriangleMesh.create_sphere(radius=sphere_radius)
+            sphere.translate(point)
+            sphere.paint_uniform_color([0, 1, 0])  # 绿色
+            spheres.append(sphere)
+        
+        # 可视化所有平面、交线和端点标记
+        geometries = [coordinate_frame]
+        geometries.extend(clouds)
+        geometries.append(line_set)
+        geometries.extend(spheres)  # 添加球体而不是点云
+        
+        o3d.visualization.draw_geometries(
+            geometries,
+            window_name="所有平面、交线和端点标记",
+            width=800,
+            height=600
+        )
